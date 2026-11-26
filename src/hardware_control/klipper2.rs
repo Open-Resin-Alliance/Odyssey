@@ -171,7 +171,7 @@ impl KlipperUDSMonitor {
         callback: oneshot::Sender<Value>) -> Result<(), io::Error>  {
         self.response_send_channels.write().await.insert(request.id.clone(), callback);
 
-        self.send_request(&request)
+        self.send_request(&request).await
     }
     
     #[instrument(skip_all, level = "debug", fields(id = request.id), ret)]
@@ -205,12 +205,12 @@ impl KlipperUDSMonitor {
     }
 
 
-    async fn read_request_channel(&self) {
+    async fn read_request_channel(&mut self) {
         match self.request_receiver.try_recv()  {
-            Ok(KlipperRequestWithCallback(request, Some(callback))) => self.send_request_with_callback(&request, callback),
-            Ok(KlipperRequestWithCallback(request, None)) => self.send_request(&request),
+            Ok(KlipperRequestWithCallback(request, Some(callback))) => self.send_request_with_callback(&request, callback).await,
+            Ok(KlipperRequestWithCallback(request, None)) => self.send_request(&request).await,
             Err(Empty) => todo!(),
             Err(Disconnected) => todo!(),
-        }.await;
+        };
     }
 }
