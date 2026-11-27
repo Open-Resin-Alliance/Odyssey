@@ -165,6 +165,16 @@ pub struct KlipperUDSMonitor {
 }
 
 impl KlipperUDSMonitor {
+
+    pub fn new(klipper_uds: UnixStream, request_receiver: mpsc::Receiver<KlipperRequestWithCallback>) -> KlipperUDSMonitor {
+        KlipperUDSMonitor {
+            klipper_uds: klipper_uds,
+            variables: Arc::new(RwLock::new(HashMap::new())),
+            request_receiver: request_receiver,
+            response_send_channels: Arc::new(RwLock::new(HashMap::new()))
+        }
+    }
+
     pub async fn send_request_with_callback(
         &self,
         request: &KlipperRequest,
@@ -212,5 +222,30 @@ impl KlipperUDSMonitor {
             Err(Empty) => todo!(),
             Err(Disconnected) => todo!(),
         };
+    }
+
+    async fn read_response(&self, read_buf: &[u8]) -> Result<Vec<KlipperResponseObject>, io::Error> {
+        
+        match self.klipper_uds.try_read(&mut read_buf) {
+            Ok(0) => {
+                tracing::info!("Read 0 bytes, which may indicate a closed connection");
+                Err(io::Error::new(std::io::ErrorKind::BrokenPipe, "UDS Closed"))
+            },
+            Ok(n) => {
+                tracing::debug!("Read {} bytes",n);
+                read_buf
+                .split(|&byte| byte == 0x03)
+                .filter(|&data_piece| !data_piece.is_empty());
+            },
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::WouldBlock => {
+                        Ok(vec![])
+                    }
+                    _ => {
+                        tracing::error!("UDS Read Error:\n{}", e);
+                        return Err(e.into());
+                    }
+                },
+        }
     }
 }
