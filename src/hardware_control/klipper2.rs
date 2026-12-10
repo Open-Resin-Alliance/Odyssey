@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{io, net::UnixStream, sync::{RwLock, mpsc::{self, error::TryRecvError::{Disconnected, Empty}}, oneshot}, time::timeout};
 use tokio_stream::wrappers::WatchStream;
+use tokio_util::sync::CancellationToken;
 use tracing::instrument;
+
+use crate::error::OdysseyError;
 
 
 
@@ -22,6 +25,27 @@ pub struct KlipperResponseObject {
 impl Display for KlipperResponseObject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self)
+    }
+}
+impl KlipperResponseObject {
+    #[instrument(skip_all, level = "debug", ret)]
+    fn from_bytes(bytes: &[u8]) -> Result<KlipperResponseObject, serde_json::Error> {
+        match serde_json::from_slice::<KlipperResponseObject>(bytes) {
+            Ok(val) => Ok(val),
+            Err(err) => {
+                tracing::debug!(
+                    "Encountered Error while parsing Klipper Response: {}",
+                    err
+                );
+                if let Ok(response_string) = serde_json::from_slice::<String>(bytes)
+                {
+                    tracing::trace!("Raw response string: {:?}", response_string);
+                } else {
+                    tracing::trace!("Unparsed Data: {:?}", bytes);
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -151,6 +175,7 @@ impl KlipperUDSController {
         self.request_sender.clone()
     }
     fn uds_reconnect(&self) -> () {
+
     }
 
 }
@@ -174,6 +199,11 @@ impl KlipperUDSMonitor {
             response_send_channels: Arc::new(RwLock::new(HashMap::new()))
         }
     }
+
+    pub async fn reconnect_uds(&mut self, new_stream: UnixStream) {
+        self.klipper_uds = new_stream;
+    }
+
 
     pub async fn send_request_with_callback(
         &self,
@@ -215,37 +245,50 @@ impl KlipperUDSMonitor {
     }
 
 
-    async fn read_request_channel(&mut self) {
+    async fn read_request_channel(&mut self) -> Result<(), io::Error> {
         match self.request_receiver.try_recv()  {
             Ok(KlipperRequestWithCallback(request, Some(callback))) => self.send_request_with_callback(&request, callback).await,
             Ok(KlipperRequestWithCallback(request, None)) => self.send_request(&request).await,
-            Err(Empty) => todo!(),
-            Err(Disconnected) => todo!(),
-        };
+            Err(Disconnected) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "Request Receiver Closed.")),
+            Err(Empty) => Ok(()),
+        }
     }
 
-    async fn read_response(&self, read_buf: &[u8]) -> Result<Vec<KlipperResponseObject>, io::Error> {
+    async fn read_response(&self, read_buf: &mut [u8]) -> Result<Vec<KlipperResponseObject>, io::Error> {
         
-        match self.klipper_uds.try_read(&mut read_buf) {
+        match self.klipper_uds.try_read(read_buf) {
             Ok(0) => {
                 tracing::info!("Read 0 bytes, which may indicate a closed connection");
                 Err(io::Error::new(std::io::ErrorKind::BrokenPipe, "UDS Closed"))
             },
             Ok(n) => {
                 tracing::debug!("Read {} bytes",n);
-                read_buf
+                
+                let responses = read_buf
                 .split(|&byte| byte == 0x03)
-                .filter(|&data_piece| !data_piece.is_empty());
+                .filter(|&data_piece| !data_piece.is_empty())
+                .map(KlipperResponseObject::from_bytes);
+
+                // Squash Klipper parsing errors.
+                // The failed payload is already written to the log
+                return Ok(responses
+                .flat_map(|response_result| response_result.ok())
+                .collect())
+
             },
-                Err(e) => match e.kind() {
-                    std::io::ErrorKind::WouldBlock => {
-                        Ok(vec![])
-                    }
-                    _ => {
-                        tracing::error!("UDS Read Error:\n{}", e);
-                        return Err(e.into());
-                    }
-                },
+            Err(e) => match e.kind() {
+                std::io::ErrorKind::WouldBlock => {
+                    Ok(vec![])
+                }
+                _ => {
+                    tracing::error!("UDS Read Error:\n{}", e);
+                    Err(e.into())
+                }
+            },
         }
+    }
+
+    async fn run(mut self, cancellation_token: CancellationToken)-> Result<(),OdysseyError> {
+
     }
 }
