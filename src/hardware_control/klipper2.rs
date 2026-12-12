@@ -163,14 +163,14 @@ impl KlipperRequest {
     }
 }
 
-pub struct KlipperUDSController {
+pub struct KlipperHardwareController {
     klipper_uds: UnixStream,
     variables: Arc<RwLock<HashMap<String, WatchStream<Value>>>>,
     request_sender: mpsc::Sender<KlipperRequestWithCallback>,
     request_receiver: mpsc::Receiver<KlipperRequestWithCallback>,
 }
 
-impl KlipperUDSController {
+impl KlipperHardwareController {
     fn get_sender(&self) -> mpsc::Sender<KlipperRequestWithCallback> {
         self.request_sender.clone()
     }
@@ -185,17 +185,20 @@ pub struct KlipperUDSMonitor {
     klipper_uds: UnixStream,
     variables: Arc<RwLock<HashMap<String, WatchStream<Value>>>>,
     request_receiver: mpsc::Receiver<KlipperRequestWithCallback>,
+    request_sender: mpsc::Sender<KlipperRequestWithCallback>,
     response_send_channels: Arc<RwLock<HashMap<String, oneshot::Sender<Value>>>>,
 
 }
 
 impl KlipperUDSMonitor {
 
-    pub fn new(klipper_uds: UnixStream, request_receiver: mpsc::Receiver<KlipperRequestWithCallback>) -> KlipperUDSMonitor {
+    pub fn new(klipper_uds: UnixStream) -> KlipperUDSMonitor {
+        let ( request_sender, request_receiver) = mpsc::channel::<KlipperRequestWithCallback>(100);
         KlipperUDSMonitor {
             klipper_uds: klipper_uds,
             variables: Arc::new(RwLock::new(HashMap::new())),
             request_receiver: request_receiver,
+            request_sender: request_sender,
             response_send_channels: Arc::new(RwLock::new(HashMap::new()))
         }
     }
@@ -288,7 +291,32 @@ impl KlipperUDSMonitor {
         }
     }
 
-    async fn run(mut self, cancellation_token: CancellationToken)-> Result<(),OdysseyError> {
+    async fn emit_response(&self, response: KlipperResponseObject) {
+        
+    }
 
+    async fn run(mut self, cancellation_token: CancellationToken)-> Result<(),OdysseyError> {
+        Ok(())
+    }
+
+    async fn run_reader(&self, cancellation_token: CancellationToken)-> Result<(),OdysseyError> {
+        let mut interval = interval(Duration::from_millis(100));
+
+        let mut read_buf: [u8; 1024] = [0; 1024];
+
+        loop {
+            if cancellation_token.is_cancelled() {
+                tracing::info!("Shutting down KlipperUDS HardwareController");
+                Ok(())
+            }
+
+            cancellation_token.run_until_cancelled(self.klipper_uds.readable()).await;
+
+            let klipper_resps = self.read_response(& mut read_buf).await?;
+
+
+
+            interval.tick().await;
+        }
     }
 }
