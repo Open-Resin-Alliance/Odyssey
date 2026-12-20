@@ -66,6 +66,16 @@ pub struct KlipperWatchString {
     value_path: String
 }
 impl KlipperWatchString {
+    pub fn get_object(&self) -> &str {
+        &self.object
+    }
+    pub fn get_field(&self) -> Option<&str> {
+        self.field.as_deref()
+    }
+    pub fn get_path(&self) -> &str {
+        &self.value_path
+    }
+
     fn klipper_state_default() -> KlipperWatchString {
         "webhooks/state".into()
     }
@@ -79,7 +89,24 @@ impl KlipperWatchString {
         "output_pin LEDPWM/value".into()
     }
 }
+
 impl From<&str> for KlipperWatchString {
+    /// Parse a KlipperWatchString struct from the string format used in the config
+    ///
+    /// The KlipperWatchString is stored in the configuration file as a simple `/` separated
+    /// String. The required first segment is the Klipper Status Reference Object being
+    /// subscribed to, and the optional second segment is the field within that Object to
+    /// subscribe to. Without a second segment, Klipper will notify us of all changes to any
+    /// part of the object. The entire string, including any additional segments beyond the
+    /// first two, is used as a JSON path to retrieve the desired object from the response
+    /// payload.
+    ///
+    /// ```
+    /// let result = KlipperWatchString::from("object/field/additional/path/for/json/retrieval");
+    /// assert_eq!(result.object, "object");
+    /// assert_eq!(result.field, Some("field"));
+    /// assert_eq!(result.path, "object/field/additional/path/for/json/retrieval");
+    /// ```
     fn from(watch_string: &str) -> Self {
         let watch_parts: Vec<&str> = watch_string.splitn(3, '/').collect();
         KlipperWatchString {
@@ -115,6 +142,17 @@ pub struct KlipperStatusValues {
 }
 
 impl Into<HashMap<String,KlipperWatchString>> for KlipperStatusValues {
+    /// Convert A KlipperWatchString.
+    ///
+    /// The next lines present detailed documentation. Code blocks start with
+    /// triple backquotes and have implicit `fn main()` inside
+    /// and `extern crate <cratename>`. Assume we're testing a `playground` library
+    /// crate or using the Playground's Test action:
+    ///
+    /// ```
+    /// let result = playground::add(2, 3);
+    /// assert_eq!(result, 5);
+    /// ```
     fn into(self) -> HashMap<String,KlipperWatchString> {
         let mut serialized_map = self.peripheral.clone();
         if self.klipper_state != KlipperWatchString::klipper_state_default()  {

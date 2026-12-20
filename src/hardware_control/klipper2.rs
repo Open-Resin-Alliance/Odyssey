@@ -171,7 +171,7 @@ pub struct HardwareStateWatch {
     pub peripheral: WatchStream<HashMap<String, String>>
 }
 impl HardwareStateWatch {
-    async fn get_status(&self) -> HardwareState{
+    /*async fn get_status(&self) -> HardwareState{
         HardwareState {
             status: self.status.next().await.unwrap(),
             status_message: self.status_message.next().await.unwrap(),
@@ -179,7 +179,7 @@ impl HardwareStateWatch {
             curing: self.curing.next().await.unwrap(),
             peripheral: self.peripheral.next().await.unwrap()
         }
-    }
+    }*/
 }
 
 
@@ -210,12 +210,12 @@ pub struct KlipperHardwareController {
 
 impl KlipperHardwareController {
     pub fn new(config: &KlipperUDSConfig, uds_stream: Option<UnixStream>) -> KlipperHardwareController {
-        let hardware_status_strings = vec!["webhooks/state", "webhooks/state_message", "gcode_move/gcode_position/2", "output_pin LEDPWM/value"];
+        let mut hardware_status_strings = vec!["webhooks/state", "webhooks/state_message", "gcode_move/gcode_position/2", "output_pin LEDPWM/value"];
         
-        let hardware_watch: HashMap<String, Option<Vec<String>>> = hardware_status_strings.iter()
-        .fold(HashMap::new(), |map, watch_string|  {
+        let hardware_watch: HashMap<String, Option<Vec<String>>> = hardware_status_strings.iter_mut()
+        .fold(HashMap::new(), |mut map, watch_string|  {
             let watch_string_parts: Vec<&str> = watch_string.split('/').collect();
-            match map.get(watch_string_parts[0]) {
+            match map.get_mut(watch_string_parts[0]) {
                 Some(Some(val)) => {
                     val.push(watch_string.to_string());
                 },
@@ -240,6 +240,7 @@ impl KlipperHardwareController {
             variables: todo!(),
             request_sender: todo!(),
             request_receiver: todo!(),
+            state_watches: todo!(),
             
         }
     }
@@ -260,7 +261,7 @@ impl KlipperHardwareController {
         ))
     }
 
-    async fn register_status
+    //async fn register_status
 
 }
 
@@ -293,7 +294,7 @@ impl HardwareControl for KlipperHardwareController {
 
 
     async fn initialize(&self) -> Result<(), OdysseyError> {
-        self.uds_reconnect().await?;
+        /*self.uds_reconnect().await?;
         match self.klipper_uds {
             Some(klipper_uds) => {
 
@@ -301,7 +302,7 @@ impl HardwareControl for KlipperHardwareController {
             None => {
 
             }
-        }
+        }*/
 
         Ok(())
 
