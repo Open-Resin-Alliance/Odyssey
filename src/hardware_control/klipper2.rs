@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use poem_openapi::Enum;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{from_value, json, Value};
-use tokio::{io::{self, Interest}, join, net::UnixStream, sync::{RwLock, mpsc::{self, error::TryRecvError::{Disconnected, Empty}}, oneshot, watch}, task, time::{interval, timeout}};
+use tokio::{io::{self, Interest}, join, net::UnixStream, sync::{RwLock, RwLockReadGuard, mpsc::{self, error::TryRecvError::{Disconnected, Empty}}, oneshot, watch}, task, time::{interval, timeout}};
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
-use crate::{configuration::KlipperUDSConfig, error::OdysseyError, hardware_control::{HardwareControl, HardwareState, HardwareStatusEnum}};
+use crate::{configuration::{KlipperStatusReference, KlipperUDSConfig}, error::OdysseyError, hardware_control::{HardwareControl, HardwareState, HardwareStatusEnum}};
 
 
 
@@ -108,9 +108,14 @@ impl KlipperRequest {
         }
     }
 
+    /// Creates a request used to subscribe to one or more Klipper Status Reference objects/fields
+    /// 
+    /// See https://www.klipper3d.org/API_Server.html#objectssubscribe for additional
+    /// details on the payload format
+    /// 
     fn objects_subscribe(
         source: &str,
-        objects: &HashMap<String, Option<Vec<String>>>,
+        objects: &Value,
     ) -> KlipperRequest {
         KlipperRequest {
             id: source.to_string(),
@@ -171,7 +176,7 @@ pub struct HardwareStateWatch {
     pub peripheral: WatchStream<HashMap<String, String>>
 }
 impl HardwareStateWatch {
-    async fn get_status(&self) -> HardwareState{
+    /*async fn get_status(&self) -> HardwareState{
         HardwareState {
             status: self.status.next().await.unwrap(),
             status_message: self.status_message.next().await.unwrap(),
@@ -179,67 +184,45 @@ impl HardwareStateWatch {
             curing: self.curing.next().await.unwrap(),
             peripheral: self.peripheral.next().await.unwrap()
         }
-    }
+    }*/
 }
 
 
-
-#[derive(Clone)]
-pub struct KlipperStateWatch  {
+pub struct KlipperStateHandler {
     sender: watch::Sender<Value>,
-    path: String,
-    objects: HashMap<String, Option<Vec<String>>>, 
-}
-
-impl KlipperStateWatch {
-    pub fn new(path: &str, objects: &HashMap<String,Option<Vec<String>>>) -> KlipperStateWatch {
-        let (sender, _) = watch::channel(Value::Null);
-        KlipperStateWatch { sender, path: path.to_string(), objects: objects.clone()}
-    }
+    receiver: watch::Receiver<Value>,
+    status_reference: KlipperStatusReference
 }
 
 
 pub struct KlipperHardwareController {
     pub config: KlipperUDSConfig,
-    klipper_uds: Option<KlipperUDSMonitor>,
+    klipper_uds: Arc<RwLock<Option<KlipperUDSMonitor>>>,
     variables: Arc<RwLock<HashMap<String, WatchStream<Value>>>>,
     request_sender: mpsc::Sender<KlipperRequestWithCallback>,
     request_receiver: mpsc::Receiver<KlipperRequestWithCallback>,
-    state_watches: Arc<RwLock<HashMap<String, KlipperStateWatch>>>
+    state_handlers: Arc<RwLock<HashMap<String, KlipperStateHandler>>>
 }
 
 impl KlipperHardwareController {
     pub fn new(config: &KlipperUDSConfig, uds_stream: Option<UnixStream>) -> KlipperHardwareController {
-        let hardware_status_strings = vec!["webhooks/state", "webhooks/state_message", "gcode_move/gcode_position/2", "output_pin LEDPWM/value"];
+        let (request_sender, request_receiver) = mpsc::channel(100);
         
-        let hardware_watch: HashMap<String, Option<Vec<String>>> = hardware_status_strings.iter()
-        .fold(HashMap::new(), |map, watch_string|  {
-            let watch_string_parts: Vec<&str> = watch_string.split('/').collect();
-            match map.get(watch_string_parts[0]) {
-                Some(Some(val)) => {
-                    val.push(watch_string.to_string());
-                },
-                Some(None) => {
-
-                },
-                None => {
-                    if watch_string_parts.len()>1  {
-                        map.insert(watch_string_parts[0].to_string(), Some(vec![watch_string.to_string()]));
-                    }
-                    else {
-                        map.insert(watch_string_parts[0].to_string(), None);
-                    }
-                }
-            };
-            map
-        });
-
+        
         KlipperHardwareController {
             config: config.clone(),
-            klipper_uds: uds_stream.map(|uds|KlipperUDSMonitor::new(uds)),
-            variables: todo!(),
-            request_sender: todo!(),
-            request_receiver: todo!(),
+            klipper_uds: Arc::new(RwLock::new(uds_stream.map(|uds|KlipperUDSMonitor::new(uds)))),
+            variables: Arc::new(RwLock::new(HashMap::new())),
+            request_sender,
+            request_receiver,
+            state_handlers: Arc::new(RwLock::new(config.status_refs.iter().map(|(key, status_reference)| {
+                let (sender, receiver) = oneshot::channel::Value();
+                (key.to_owned(),KlipperStateHandler {
+                    sender,
+                    receiver,
+                    status_reference: status_reference.to_owned()
+                })
+            }).collect())),
             
         }
     }
@@ -247,8 +230,19 @@ impl KlipperHardwareController {
         self.request_sender.clone()
     }
 
-    async fn uds_reconnect(&mut self) -> Result<(), OdysseyError> {
-        self.klipper_uds = Some(KlipperHardwareController::new_uds_monitor(self.config.connection_path.clone()).await?);
+    async fn get_klipper_uds(& self) -> Result<RwLockReadGuard<'_,KlipperUDSMonitor>, io::Error> {
+        let kuds_option = self.klipper_uds.read().await;
+        if kuds_option.is_some()  {
+            return Ok(RwLockReadGuard::map(kuds_option, |kuds| kuds.as_ref().unwrap()));
+        }
+        else {
+            Err(io::Error::new(io::ErrorKind::NotConnected, "Klipper not connected"))
+        }
+        
+    }
+
+    async fn uds_reconnect(&self) -> Result<(), OdysseyError> {
+        self.klipper_uds.write().await.replace(KlipperHardwareController::new_uds_monitor(self.config.connection_path.clone()).await?);
         Ok(())
     }
 
@@ -260,15 +254,15 @@ impl KlipperHardwareController {
         ))
     }
 
-    async fn register_status
+    //async fn register_status
 
 }
 
 #[async_trait]
 impl HardwareControl for KlipperHardwareController {
     async fn is_ready(&self) -> Result<bool, OdysseyError> {
-        Ok(match &self.klipper_uds {
-            Some(uds) => {
+        Ok(match self.get_klipper_uds().await {
+            Ok(uds) => {
                 match uds.get_state("klipper_state").await {
                     Some(state_watch) => {
                         if let Ok(HardwareStatusEnum::Ready) = from_value::<HardwareStatusEnum>(state_watch.borrow().clone()) {
@@ -284,8 +278,8 @@ impl HardwareControl for KlipperHardwareController {
                     },
                 }
             },
-            None => {
-                tracing::warn!("UDS Connection not yet open!");
+            Err(e) => {
+                tracing::warn!("{:?}",e);
                 false
             },
         })
@@ -294,14 +288,13 @@ impl HardwareControl for KlipperHardwareController {
 
     async fn initialize(&self) -> Result<(), OdysseyError> {
         self.uds_reconnect().await?;
-        match self.klipper_uds {
-            Some(klipper_uds) => {
+        let klipper_uds = self.get_klipper_uds().await?;
+        for (key, state_handler) in self.state_handlers.read().await {
+            klipper_uds.register_state_watch(key, state_handler)
 
-            },
-            None => {
-
-            }
         }
+        
+        klipper_uds.
 
         Ok(())
 

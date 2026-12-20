@@ -60,10 +60,11 @@ impl<T: HardwareControl + 'static> Printer<T> {
 
         let hardware_handle = tokio::spawn(self.hardware_controller.run(self.cancellation_token.clone()));
 
-        let state_result = self.start_statemachine().await;
+        //let state_result = self.start_statemachine().await;
 
         hardware_handle.await;
-        state_result
+        //state_result
+        Ok(())
     }
 
     pub async fn print_event_loop(&mut self) -> Result<(), OdysseyError> {

@@ -1,7 +1,7 @@
 use crate::{
     configuration::Configuration,
     display::PrintDisplay,
-    hardware_control::{klipper_uds::KlipperUDS, HardwareControl},
+    hardware_control::{klipper2::KlipperHardwareController, HardwareControl},
     printer::{Operation, Printer},
     shutdown_handler::ShutdownHandler,
 };
@@ -32,7 +32,7 @@ pub async fn run_odyssey(
     unix_stream: Option<UnixStream>,
     shutdown_handler: ShutdownHandler,
 ) {
-    let klipper_uds = KlipperUDS::new(&configuration.klipper_uds, unix_stream);
+    let klipper_uds = KlipperHardwareController::new(&configuration.klipper_uds, unix_stream);
 
     let display: PrintDisplay = PrintDisplay::new(&configuration.display);
 

@@ -46,6 +46,12 @@ klipper_uds:
   move_timeout: 60
   status_check: status
   status_desired: "Klipper state: Ready"
+  status_fields:
+    state: webhooks/state
+    state_message: webhooks/state_message
+    z_position: gcode_move/gcode_position/2
+    curing_value: output_pin LEDPWM/value
+    internal_temp: temperature_fan case_fan/temperature
 
 # This section holds fields pertaining to the Odyseey API, such as the port number
 # and where to store uploaded .sl1 files

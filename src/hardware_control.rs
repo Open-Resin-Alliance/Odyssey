@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 //pub mod gcode;
-pub mod klipper_uds;
+//pub mod klipper_uds;
 pub mod klipper2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, Enum, Default, PartialEq)]
