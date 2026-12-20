@@ -1,7 +1,7 @@
 use optional_struct::*;
 use poem_openapi::Object;
 use serde::{Deserialize, Serialize};
-use std::{error::Error, fmt::Debug, fs, io, sync::Arc};
+use std::{collections::HashMap, error::Error, fmt::Debug, fs, io, sync::Arc};
 use tokio::sync::RwLock;
 
 use crate::error::OdysseyError;
@@ -56,6 +56,94 @@ pub struct GcodeConfig {
     pub status_check: String,
     pub status_desired: String,
 }
+
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(from = "&str", into="String")]
+pub struct KlipperWatchString {
+    object: String,
+    field: Option<String>,
+    value_path: String
+}
+impl KlipperWatchString {
+    fn klipper_state_default() -> KlipperWatchString {
+        "webhooks/state".into()
+    }
+    fn klipper_state_message_default() -> KlipperWatchString {
+        "webhooks/state_message".into()
+    }
+    fn gcode_position_default() -> KlipperWatchString {
+        "gcode_move/gcode_position/2".into()
+    }
+    fn curing_value_default() -> KlipperWatchString {
+        "output_pin LEDPWM/value".into()
+    }
+}
+impl From<&str> for KlipperWatchString {
+    fn from(watch_string: &str) -> Self {
+        let watch_parts: Vec<&str> = watch_string.splitn(3, '/').collect();
+        KlipperWatchString {
+            object: watch_parts[0].to_string(),
+            field: (if watch_parts.len()>1 {Some(watch_parts[1].to_string())} else {None}),
+            value_path: watch_string.to_string()
+        }
+    }
+}
+impl Into<String> for KlipperWatchString {
+    fn into(self) -> String {
+        self.value_path
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "HashMap<String,KlipperWatchString>", into="HashMap<String,KlipperWatchString>")]
+pub struct KlipperStatusValues {
+    #[serde(default = "KlipperWatchString::klipper_state_default")]
+    pub klipper_state: KlipperWatchString,
+
+    #[serde(default = "KlipperWatchString::klipper_state_message_default")]
+    pub klipper_state_message: KlipperWatchString,
+    
+    #[serde(default =  "KlipperWatchString::gcode_position_default")]
+    pub position: KlipperWatchString,
+
+    #[serde(default ="KlipperWatchString::curing_value_default" )]
+    pub curing: KlipperWatchString,
+
+    #[serde(default = "HashMap::new")]
+    pub peripheral: HashMap<String,KlipperWatchString>
+}
+
+impl Into<HashMap<String,KlipperWatchString>> for KlipperStatusValues {
+    fn into(self) -> HashMap<String,KlipperWatchString> {
+        let mut serialized_map = self.peripheral.clone();
+        if self.klipper_state != KlipperWatchString::klipper_state_default()  {
+            serialized_map.insert("klipper_state".to_owned(), self.klipper_state);
+        }
+        if self.klipper_state_message != KlipperWatchString::klipper_state_message_default()  {
+            serialized_map.insert("klipper_state_message".to_owned(), self.klipper_state_message);
+        }
+        if self.position != KlipperWatchString::gcode_position_default()  {
+            serialized_map.insert("position".to_owned(), self.position);
+        }
+        if self.curing != KlipperWatchString::curing_value_default()  {
+            serialized_map.insert("curing".to_owned(), self.curing);
+        }
+        serialized_map
+    }
+}
+impl From<HashMap<String,KlipperWatchString>> for KlipperStatusValues {
+    fn from(mut value: HashMap<String,KlipperWatchString>) -> Self {
+        KlipperStatusValues {
+            klipper_state: value.remove("klipper_state").unwrap_or(KlipperWatchString::klipper_state_default()),
+            klipper_state_message: value.remove("klipper_state_message").unwrap_or(KlipperWatchString::klipper_state_message_default()),
+            position: value.remove("position").unwrap_or(KlipperWatchString::gcode_position_default()),
+            curing: value.remove("curing").unwrap_or(KlipperWatchString::curing_value_default()),
+            peripheral: value,
+        }
+    }
+}
+
 
 #[optional_struct(UpdateKlipperUDSConfig)]
 #[derive(Clone, Debug, Serialize, Deserialize, Object)]
